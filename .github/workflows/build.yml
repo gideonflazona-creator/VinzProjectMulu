@@ -1,0 +1,71 @@
+name: Build APK
+
+# Jalan otomatis tiap kamu push/upload file ke branch main,
+# atau bisa dipicu manual lewat tab "Actions" > "Run workflow".
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # Repo cuma berisi VinzChess.zip yang kamu drag-drop lewat web.
+      # Step ini yang nyari file .zip di root repo lalu extract
+      # isinya ke root juga, jadi kamu nggak perlu extract manual.
+      - name: Extract project zip
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Tidak ada file .zip ditemukan di root repo."
+            exit 1
+          fi
+          echo "Extracting: $ZIP_FILE"
+          unzip -o -q "$ZIP_FILE" -d .
+          rm -f "$ZIP_FILE"
+          ls -la
+
+      # AGP 8.2.0 butuh JDK 17.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      # Project belum punya gradlew, jadi Gradle di-install
+      # langsung di runner lewat action resmi (bukan dari repo).
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
+
+      # Retry otomatis kalau kena 429 (Too Many Requests) dari Maven.
+      # Server repo publik kadang throttle sesaat pas banyak runner GitHub
+      # Actions nembak bareng; nyoba ulang 3x dengan jeda biasanya cukup.
+      - name: Build debug APK (dengan retry)
+        run: |
+          MAX_TRIES=3
+          TRY=1
+          until gradle assembleDebug --stacktrace; do
+            if [ "$TRY" -ge "$MAX_TRIES" ]; then
+              echo "Build tetap gagal setelah $MAX_TRIES percobaan."
+              exit 1
+            fi
+            WAIT=$((TRY * 20))
+            echo "Build gagal (percobaan $TRY/$MAX_TRIES). Nunggu ${WAIT}s lalu coba lagi..."
+            sleep "$WAIT"
+            TRY=$((TRY + 1))
+          done
+
+      # Hasil APK diambil di tab "Actions" > run yang barusan >
+      # bagian "Artifacts" di bawah, tanpa perlu release/tag.
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VinzChess-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
